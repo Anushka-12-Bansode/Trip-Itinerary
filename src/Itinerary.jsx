@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Spinner, Alert } from 'react-bootstrap'
 import { FaArrowUp, FaArrowDown, FaTrash } from 'react-icons/fa'
-import { generateItinerary } from './utils/generateItinerary'
+import { fetchItinerary } from './api'
 
 const SLOTS = ['Morning', 'Afternoon', 'Evening']
 
@@ -28,31 +28,42 @@ const Itinerary = () => {
   const [itinerary, setItinerary] = useState(null)
   const [savedId, setSavedId] = useState(null)
   const [message, setMessage] = useState(null)
+  const [error, setError] = useState(null)
 
   useEffect(() => {
-    setLoading(true)
-    setMessage(null)
-    setSavedId(null)
+  const controller = new AbortController()
+  setLoading(true)
+  setMessage(null)
+  setSavedId(null)
+  setError(null)
 
-    const timer = setTimeout(() => {
-      if (tripId) {
-        // editing a saved trip
-        const trip = readTrips().find((t) => String(t.id) === tripId)
-        if (trip) {
-          setItinerary({ city: trip.city, days: trip.days })
-          setSavedId(trip.id)
-        } else {
-          setItinerary(null)
-        }
-      } else {
-        // brand new trip
-        setItinerary(generateItinerary(city, days))
-      }
-      setLoading(false)
-    }, 600)
+  if (tripId) {
+    // editing a saved trip (still in localStorage for now)
+    const trip = readTrips().find((t) => String(t.id) === tripId)
+    if (trip) {
+      setItinerary({ city: trip.city, days: trip.days })
+      setSavedId(trip.id)
+    } else {
+      setItinerary(null)
+    }
+    setLoading(false)
+  } else {
+    // new trip: ask the Django API
+    fetchItinerary(city, days, controller.signal)
+      .then((data) => {
+        setItinerary(data)
+        setLoading(false)
+      })
+      .catch((err) => {
+        if (err.name === 'AbortError') return // the page changed, so ignore
+        setItinerary(null)
+        setError(err)
+        setLoading(false)
+      })
+  }
 
-    return () => clearTimeout(timer)
-  }, [city, days, tripId])
+  return () => controller.abort()
+}, [city, days, tripId])
 
   // ----- editing -----
   const updateDays = (updater) => {
@@ -139,23 +150,30 @@ const Itinerary = () => {
   }
 
   if (!itinerary) {
-    return (
-      <div className="container text-center">
-        {tripId ? (
-          <>
-            <h2>This saved trip was not found</h2>
-            <Link to="/trips" className="btn-primary-custom">Back to My Trips</Link>
-          </>
-        ) : (
-          <>
-            <h2>Sorry, we don't have "{city}" yet</h2>
-            <p>Try Jaipur, Goa or Manali.</p>
-            <Link to="/" className="btn-primary-custom">Back to Home</Link>
-          </>
-        )}
-      </div>
-    )
-  }
+  const serverDown = error && !error.status // fetch failed before any response
+  return (
+    <div className="container text-center">
+      {tripId ? (
+        <>
+          <h2>This saved trip was not found</h2>
+          <Link to="/trips" className="btn-primary-custom">Back to My Trips</Link>
+        </>
+      ) : serverDown ? (
+        <>
+          <h2>Could not reach the server</h2>
+          <p>Make sure the Django server is running, then try again.</p>
+          <Link to="/" className="btn-primary-custom">Back to Home</Link>
+        </>
+      ) : (
+        <>
+          <h2>{error?.status === 404 ? `Sorry, we don't have "${city}" yet` : 'Something went wrong'}</h2>
+          <p>{error?.message}</p>
+          <Link to="/" className="btn-primary-custom">Back to Home</Link>
+        </>
+      )}
+    </div>
+  )
+}
 
   const totalDays = itinerary.days.length
 

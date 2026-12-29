@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
+import { fetchCities } from './api'
 import { Container, Row, Col, Card, Badge, Button } from 'react-bootstrap'
 import { FaStar, FaMountain, FaLandmark, FaUmbrellaBeach } from 'react-icons/fa'
 import { topPlaces } from './data/places'
@@ -15,6 +16,15 @@ const Home = () => {
   const [city, setCity] = useState('')
   const [days, setDays] = useState(3)
   const [error, setError] = useState('')
+  const [cities, setCities] = useState([])
+
+useEffect(() => {
+  const controller = new AbortController()
+  fetchCities(controller.signal)
+    .then(setCities)
+    .catch(() => {}) // suggestions are optional, so ignore failures
+  return () => controller.abort()
+}, [])
 
   const handleSubmit = (e) => {
     e.preventDefault()
@@ -44,8 +54,12 @@ const Home = () => {
         <p>Enter a destination and the number of days.</p>
 
         <form className="search-form" onSubmit={handleSubmit}>
+          <datalist id="city-options">
+            {cities.map((c) => <option key={c.id} value={c.name} />)}
+          </datalist>
           <input
             type="text"
+            list="city-options"
             placeholder="Where do you want to go?"
             value={city}
             onChange={(e) => setCity(e.target.value)}
