@@ -2,21 +2,19 @@ import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Spinner, Alert } from 'react-bootstrap'
 import { FaArrowUp, FaArrowDown, FaTrash } from 'react-icons/fa'
-import { fetchItinerary } from './api'
+import {
+  fetchItinerary,
+  fetchTrip,
+  createTrip,
+  updateTrip,
+  toTripPayload,
+} from './api'
 
 const SLOTS = ['Morning', 'Afternoon', 'Evening']
 
 // slots follow the position in the day, so they update after any change
 const reslot = (places) =>
   places.map((p, i) => ({ ...p, slot: SLOTS[i] || 'Evening' }))
-
-const readTrips = () => {
-  try {
-    return JSON.parse(localStorage.getItem('savedTrips')) || []
-  } catch {
-    return []
-  }
-}
 
 const Itinerary = () => {
   const [params] = useSearchParams()
@@ -29,41 +27,36 @@ const Itinerary = () => {
   const [savedId, setSavedId] = useState(null)
   const [message, setMessage] = useState(null)
   const [error, setError] = useState(null)
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-  const controller = new AbortController()
-  setLoading(true)
-  setMessage(null)
-  setSavedId(null)
-  setError(null)
+    const controller = new AbortController()
+    setLoading(true)
+    setMessage(null)
+    setSavedId(null)
+    setError(null)
 
-  if (tripId) {
-    // editing a saved trip (still in localStorage for now)
-    const trip = readTrips().find((t) => String(t.id) === tripId)
-    if (trip) {
-      setItinerary({ city: trip.city, days: trip.days })
-      setSavedId(trip.id)
-    } else {
-      setItinerary(null)
-    }
-    setLoading(false)
-  } else {
-    // new trip: ask the Django API
-    fetchItinerary(city, days, controller.signal)
+    const request = tripId
+      ? fetchTrip(tripId, controller.signal).then((trip) => {
+          setSavedId(trip.id)
+          return { city: trip.city, days: trip.days }
+        })
+      : fetchItinerary(city, days, controller.signal)
+
+    request
       .then((data) => {
         setItinerary(data)
         setLoading(false)
       })
       .catch((err) => {
-        if (err.name === 'AbortError') return // the page changed, so ignore
+        if (err.name === 'AbortError') return
         setItinerary(null)
         setError(err)
         setLoading(false)
       })
-  }
 
-  return () => controller.abort()
-}, [city, days, tripId])
+    return () => controller.abort()
+  }, [city, days, tripId])
 
   // ----- editing -----
   const updateDays = (updater) => {
@@ -110,33 +103,26 @@ const Itinerary = () => {
     })
 
   // ----- saving -----
-  const saveTrip = () => {
+  const saveTrip = async () => {
+    setSaving(true)
+    setMessage(null)
     try {
-      const trips = readTrips()
-      const now = new Date().toISOString()
-      const existing = savedId && trips.find((t) => t.id === savedId)
-
-      let updated
-      if (existing) {
-        // update the same trip, keep its original creation date
-        updated = trips.map((t) =>
-          t.id === savedId
-            ? { ...t, city: itinerary.city, days: itinerary.days, updatedAt: now }
-            : t
-        )
+      const payload = toTripPayload(itinerary)
+      if (savedId) {
+        await updateTrip(savedId, payload)
         setMessage({ type: 'success', text: 'Changes saved.' })
       } else {
-        const id = Date.now()
-        updated = [
-          ...trips,
-          { id, city: itinerary.city, days: itinerary.days, createdAt: now },
-        ]
-        setSavedId(id) // next click on Save updates this trip, not a duplicate
+        const trip = await createTrip(payload)
+        setSavedId(trip.id) // the next click updates this trip, not a duplicate
         setMessage({ type: 'success', text: 'Trip saved! Find it in My Trips.' })
       }
-      localStorage.setItem('savedTrips', JSON.stringify(updated))
-    } catch {
-      setMessage({ type: 'danger', text: 'Could not save the trip.' })
+    } catch (err) {
+      setMessage({
+        type: 'danger',
+        text: err.status ? err.message : 'Could not reach the server.',
+      })
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -150,30 +136,34 @@ const Itinerary = () => {
   }
 
   if (!itinerary) {
-  const serverDown = error && !error.status // fetch failed before any response
-  return (
-    <div className="container text-center">
-      {tripId ? (
-        <>
-          <h2>This saved trip was not found</h2>
-          <Link to="/trips" className="btn-primary-custom">Back to My Trips</Link>
-        </>
-      ) : serverDown ? (
-        <>
-          <h2>Could not reach the server</h2>
-          <p>Make sure the Django server is running, then try again.</p>
-          <Link to="/" className="btn-primary-custom">Back to Home</Link>
-        </>
-      ) : (
-        <>
-          <h2>{error?.status === 404 ? `Sorry, we don't have "${city}" yet` : 'Something went wrong'}</h2>
-          <p>{error?.message}</p>
-          <Link to="/" className="btn-primary-custom">Back to Home</Link>
-        </>
-      )}
-    </div>
-  )
-}
+    const serverDown = error && !error.status // fetch failed before any response
+    return (
+      <div className="container text-center">
+        {serverDown ? (
+          <>
+            <h2>Could not reach the server</h2>
+            <p>Make sure the Django server is running, then try again.</p>
+            <Link to="/" className="btn-primary-custom">Back to Home</Link>
+          </>
+        ) : tripId ? (
+          <>
+            <h2>This saved trip was not found</h2>
+            <Link to="/trips" className="btn-primary-custom">Back to My Trips</Link>
+          </>
+        ) : (
+          <>
+            <h2>
+              {error?.status === 404
+                ? `Sorry, we don't have "${city}" yet`
+                : 'Something went wrong'}
+            </h2>
+            <p>{error?.message}</p>
+            <Link to="/" className="btn-primary-custom">Back to Home</Link>
+          </>
+        )}
+      </div>
+    )
+  }
 
   const totalDays = itinerary.days.length
 
@@ -183,8 +173,8 @@ const Itinerary = () => {
         <h2 className="section-title mb-0">
           {itinerary.city}: {totalDays} Days, {Math.max(totalDays - 1, 0)} Nights
         </h2>
-        <button className="btn-primary-custom" onClick={saveTrip}>
-          {savedId ? 'Save Changes' : 'Save Trip'}
+        <button className="btn-primary-custom" onClick={saveTrip} disabled={saving}>
+          {saving ? 'Saving...' : savedId ? 'Save Changes' : 'Save Trip'}
         </button>
       </div>
 

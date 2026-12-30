@@ -5,9 +5,11 @@ from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from .models import City
-from .serializers import CitySerializer, ItineraryRequestSerializer
-from .services import generate_itinerary
+from django.shortcuts import get_object_or_404
+
+from .models import City, Trip
+from .serializers import CitySerializer, ItineraryRequestSerializer, TripWriteSerializer
+from .services import generate_itinerary, trip_to_dict, save_trip
 
 
 @api_view(['GET'])
@@ -32,3 +34,39 @@ def create_itinerary(request):
         )
 
     return Response(generate_itinerary(city, days))
+
+def trip_queryset():
+    # select_related / prefetch_related avoid running one query per place
+    return Trip.objects.select_related('city').prefetch_related('items__place')
+
+
+@api_view(['GET', 'POST'])
+def trip_list(request):
+    if request.method == 'GET':
+        trips = trip_queryset().order_by('-created_at')
+        return Response([trip_to_dict(t) for t in trips])
+
+    serializer = TripWriteSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    trip = save_trip(Trip(), serializer.validated_data)
+    return Response(
+        trip_to_dict(get_object_or_404(trip_queryset(), pk=trip.pk)),
+        status=status.HTTP_201_CREATED,
+    )
+
+
+@api_view(['GET', 'PUT', 'DELETE'])
+def trip_detail(request, pk):
+    trip = get_object_or_404(trip_queryset(), pk=pk)
+
+    if request.method == 'GET':
+        return Response(trip_to_dict(trip))
+
+    if request.method == 'DELETE':
+        trip.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    serializer = TripWriteSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    save_trip(trip, serializer.validated_data)
+    return Response(trip_to_dict(get_object_or_404(trip_queryset(), pk=pk)))

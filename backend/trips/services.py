@@ -1,3 +1,6 @@
+from django.db import transaction
+from .models import ItineraryItem
+
 from math import radians, sin, cos, asin, sqrt
 
 SLOTS = ['Morning', 'Afternoon', 'Evening']
@@ -105,3 +108,50 @@ def generate_itinerary(city, days):
             for day_number, day_places in enumerate(plan, start=1)
         ],
     }
+
+def trip_to_dict(trip):
+    """Turn a Trip (with its items) into the shape React uses."""
+    days = [{'day': n, 'places': []} for n in range(1, trip.days + 1)]
+
+    for item in trip.items.all():  # already ordered by day_number, position
+        p = item.place
+        index = len(days[item.day_number - 1]['places'])
+        days[item.day_number - 1]['places'].append({
+            'id': p.id,
+            'name': p.name,
+            'category': p.category,
+            'hours': float(p.visit_hours),
+            'rating': float(p.rating),
+            'latitude': p.latitude,
+            'longitude': p.longitude,
+            'slot': SLOTS[index] if index < len(SLOTS) else 'Evening',
+        })
+
+    return {
+        'id': trip.id,
+        'city': trip.city.name,
+        'nights': trip.nights,
+        'created_at': trip.created_at.isoformat(),
+        'updated_at': trip.updated_at.isoformat(),
+        'days': days,
+    }
+
+
+@transaction.atomic
+def save_trip(trip, data):
+    """Create or update a trip from validated data.
+
+    `atomic` means that if any step fails, nothing is saved,
+    so a trip is never left half-written.
+    """
+    trip.city = data['city_obj']
+    trip.days = len(data['days'])
+    trip.save()
+
+    trip.items.all().delete()  # simplest way to update: rewrite the items
+    ItineraryItem.objects.bulk_create([
+        ItineraryItem(trip=trip, place_id=p['id'], day_number=day_number, position=position)
+        for day_number, day in enumerate(data['days'], start=1)
+        for position, p in enumerate(day['places'], start=1)
+    ])
+    return trip

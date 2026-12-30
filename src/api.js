@@ -27,3 +27,23 @@ export const fetchItinerary = (city, days, signal) =>
     body: JSON.stringify({ city, days }),
     signal,
   })
+
+  export const fetchTrips = (signal) => request('/trips/', { signal })
+
+export const fetchTrip = (id, signal) => request(`/trips/${id}/`, { signal })
+
+export const createTrip = (payload) =>
+  request('/trips/', { method: 'POST', body: JSON.stringify(payload) })
+
+export const updateTrip = (id, payload) =>
+  request(`/trips/${id}/`, { method: 'PUT', body: JSON.stringify(payload) })
+
+export const deleteTrip = (id) => request(`/trips/${id}/`, { method: 'DELETE' })
+
+// The server only needs the city and each day's place IDs.
+export const toTripPayload = (itinerary) => ({
+  city: itinerary.city,
+  days: itinerary.days.map((d) => ({
+    places: d.places.map((p) => ({ id: p.id })),
+  })),
+})

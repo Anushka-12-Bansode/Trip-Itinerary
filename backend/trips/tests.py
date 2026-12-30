@@ -97,3 +97,65 @@ class ApiTests(TestCase):
             '/api/itineraries/', {'city': 'Testville', 'days': 0}, format='json'
         )
         self.assertEqual(response.status_code, 400)
+
+class TripApiTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.city = City.objects.create(name='Testville')
+        self.other_city = City.objects.create(name='Elsewhere')
+        self.p = [make_place(self.city, f'P{i}', 4.0 + i / 10, 10, 10) for i in range(4)]
+        self.foreign = make_place(self.other_city, 'Foreign', 4.5, 30, 30)
+
+    def payload(self, *groups):
+        return {'city': 'Testville', 'days': [{'places': [{'id': i} for i in g]} for g in groups]}
+
+    def create_trip(self):
+        ids = [p.id for p in self.p]
+        return self.client.post(
+            '/api/trips/', self.payload(ids[:2], ids[2:]), format='json'
+        )
+
+    def test_create_trip(self):
+        response = self.create_trip()
+        self.assertEqual(response.status_code, 201)
+        body = response.json()
+        self.assertEqual(body['city'], 'Testville')
+        self.assertEqual(len(body['days']), 2)
+        self.assertEqual(body['days'][0]['places'][0]['slot'], 'Morning')
+
+    def test_list_trips(self):
+        self.create_trip()
+        response = self.client.get('/api/trips/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()), 1)
+
+    def test_update_trip_replaces_items(self):
+        trip_id = self.create_trip().json()['id']
+        ids = [p.id for p in self.p]
+        response = self.client.put(
+            f'/api/trips/{trip_id}/', self.payload(ids[:1]), format='json'
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()['days']), 1)
+        self.assertEqual(len(response.json()['days'][0]['places']), 1)
+
+    def test_delete_trip(self):
+        trip_id = self.create_trip().json()['id']
+        self.assertEqual(self.client.delete(f'/api/trips/{trip_id}/').status_code, 204)
+        self.assertEqual(self.client.get(f'/api/trips/{trip_id}/').status_code, 404)
+
+    def test_place_from_another_city_is_rejected(self):
+        response = self.client.post(
+            '/api/trips/', self.payload([self.foreign.id]), format='json'
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_duplicate_place_is_rejected(self):
+        pid = self.p[0].id
+        response = self.client.post(
+            '/api/trips/', self.payload([pid], [pid]), format='json'
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_unknown_trip_returns_404(self):
+        self.assertEqual(self.client.get('/api/trips/999/').status_code, 404)
